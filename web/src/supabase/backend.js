@@ -74,13 +74,31 @@ async function uploadPhoto({ data, mimeType = 'image/jpeg', name = 'foto' }) {
   return { ok: true, url: supabase().storage.from('fotos').getPublicUrl(path).data.publicUrl };
 }
 
+// Funções SQL que respondem { ok, error, ... }
+async function rpcJson(fn, args) {
+  const { data, error } = await supabase().rpc(fn, args);
+  if (error) return { ok: false, error: friendly(error) };
+  return data && typeof data === 'object' ? data : { ok: false, error: 'Resposta inesperada do servidor.' };
+}
+
 export async function callSupabase(action, params = {}) {
   try {
     switch (action) {
-      case 'consultaTelefone': {
-        const { data, error } = await supabase().rpc('consulta_telefone', { telefone: String(params.whatsapp || '') });
-        if (error) return { ok: false, error: friendly(error) };
-        return { ok: true, ...data };
+      // Login da cliente: telefone + senha (ou o código que a ADM mandou)
+      case 'clienteEntrar':
+        return await rpcJson('cliente_entrar', { telefone: String(params.whatsapp || ''), senha: String(params.password || '') });
+      case 'clienteDefinirSenha':
+        return await rpcJson('cliente_definir_senha', { token: String(params.token || ''), nova: String(params.password || ''), atual: String(params.currentPassword || '') });
+      case 'clienteSair':
+        return await rpcJson('cliente_sair', { token: String(params.token || '') });
+      case 'consultaCliente': {
+        const res = await rpcJson('consulta_cliente', { token: String(params.token || '') });
+        return res.ok ? { ok: true, ...res.dados } : res;
+      }
+      case 'adminResetPassword': {
+        // Código de acesso da cliente (vale até ela usar e criar a senha)
+        const res = await rpcJson('adm_gerar_codigo', { telefone: String(params.whatsapp || '') });
+        return res.ok ? { ok: true, tempPassword: res.codigo, whatsapp: res.whatsapp, name: res.nome || '' } : res;
       }
       case 'catalog': {
         const { data, error } = await supabase().rpc('config_publica');
