@@ -1000,7 +1000,16 @@ function actionConsultaTelefone_(params) {
       pgtoAlfandega: payStatus_(cols.alfandega),
       andamento: o.status,
       observacoes: o.note,
-      vencimento: nextDue
+      vencimento: nextDue,
+      // Cada cobrança do item (as parcelas do Pix parcelado), na ordem do vencimento
+      parcelas: cols.item.slice().sort(function (a, b) {
+        var da = a.dueDate || '', db = b.dueDate || '';
+        if (!da !== !db) return da ? -1 : 1;
+        if (da !== db) return da < db ? -1 : 1;
+        return a.description < b.description ? -1 : a.description > b.description ? 1 : 0;
+      }).map(function (c) {
+        return { descricao: c.description, valor: c.amount, pago: c.status === 'Pago', vencimento: c.dueDate || '' };
+      })
     };
   });
   var name = canonicalBuyer_(whatsapp, orders, findClient_(whatsapp));
