@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Phone } from 'lucide-react';
 import { api } from '../api';
-import { formatBRL, formatDay, formatPhone, waLink } from '../utils';
+import { formatBRL, formatDay, formatPhone, todayKey, waLink } from '../utils';
 import { PhoneInput, PixBox, ProductImage, Spinner } from './common';
 
 const LAST_PHONE = 'ceg_consulta_telefone';
@@ -29,6 +29,24 @@ function Status({ value, due }) {
   );
 }
 
+// Item do Pix parcelado: está no lote "Pix Parcelado" ou tem cobranças "Parcela 1/4"...
+const isPix = (it) =>
+  /pix\s*parcel/i.test(it.ceg || '') || (it.parcelas || []).some((p) => /parcela\s*\d+\s*\/\s*\d+/i.test(p.descricao || ''));
+
+// "Parcela 2/4 — venc. 10/01/2027" → "Parcela 2/4"; "1ª fase — valor pago" → "Valor pago"
+const parcelaLabel = (p, i, n) => {
+  const m = /parcela\s*(\d+)\s*\/\s*(\d+)/i.exec(p.descricao || '');
+  if (m) return `Parcela ${m[1]}/${m[2]}`;
+  const d = String(p.descricao || '')
+    .replace(/^\s*1ª\s*fase\s*[—–-]\s*/i, '')
+    .replace(/\s*\(venc\.[^)]*\)\s*$/i, '')
+    .replace(/\s*[—–-]\s*venc\..*$/i, '')
+    .trim();
+  if (/^parcela\s*\d/i.test(d)) return d;
+  if (n > 1) return d && !/^valor do item$/i.test(d) ? d.charAt(0).toUpperCase() + d.slice(1) : `Parcela ${i + 1}/${n}`;
+  return 'Valor do item';
+};
+
 // Central de Compras: a compradora digita o telefone e vê tudo o que comprou
 export default function PhoneLookup() {
   const [phone, setPhone] = useState(readLast);
@@ -36,6 +54,7 @@ export default function PhoneLookup() {
   const [error, setError] = useState('');
   const [data, setData] = useState(null);
   const [closed, setClosed] = useState({});
+  const [tab, setTab] = useState('todas');
 
   const consultar = async (e) => {
     e?.preventDefault();
@@ -49,6 +68,7 @@ export default function PhoneLookup() {
       const res = await api('consultaTelefone', { whatsapp: phone });
       setData(res);
       setClosed({});
+      setTab('todas');
       saveLast(phone);
     } catch (err) {
       setData(null);
@@ -77,6 +97,7 @@ export default function PhoneLookup() {
   }, [data]);
 
   const items = data?.items || [];
+  const pixItems = useMemo(() => (data?.items || []).filter(isPix), [data]);
   const totalSets = new Set(items.map((i) => `${i.ceg}|${i.set}`)).size;
   const owed = data?.totals?.owed || 0;
   const cfg = data?.config || {};
@@ -149,7 +170,26 @@ export default function PhoneLookup() {
             )}
           </div>
 
-          {cegs.map((ceg) => {
+          {pixItems.length > 0 && (
+            <div role="tablist" className="grid grid-cols-2 gap-2 bg-white rounded-[18px] shadow-[0_8px_25px_rgba(0,0,0,.08)] p-2">
+              {[['todas', `🛍️ Todas as compras (${items.length})`], ['pix', `💳 Pix Parcelado (${pixItems.length})`]].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === key}
+                  onClick={() => setTab(key)}
+                  className={`py-3 px-2 rounded-xl text-sm sm:text-base font-bold transition ${tab === key ? 'bg-gradient-to-r from-[#5B5BD6] to-[#7676FF] text-white' : 'text-[#5B5BD6] hover:bg-[#EEF2FF]'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {tab === 'pix' && pixItems.length > 0 && <PixTab items={pixItems} />}
+
+          {tab === 'todas' && cegs.map((ceg) => {
             const open = !closed[ceg.name];
             return (
               <section key={ceg.name} className="bg-white rounded-[18px] shadow-[0_8px_25px_rgba(0,0,0,.08)] overflow-hidden">
@@ -208,6 +248,89 @@ export default function PhoneLookup() {
         </>
       )}
     </main>
+  );
+}
+
+// Aba do Pix parcelado: cada item com o quanto já foi pago e a lista das parcelas
+function PixTab({ items }) {
+  const hoje = todayKey();
+  const valor = (list, pago) => list.filter((p) => !!p.pago === pago).reduce((t, p) => t + Number(p.valor || 0), 0);
+  const todas = items.flatMap((it) => it.parcelas || []);
+  const totalPago = valor(todas, true);
+  const totalFalta = valor(todas, false);
+
+  return (
+    <section className="bg-white rounded-[18px] shadow-[0_8px_25px_rgba(0,0,0,.08)] overflow-hidden">
+      <div className="px-5 sm:px-6 py-[18px] bg-gradient-to-r from-[#5B5BD6] to-[#7272FF] text-white">
+        <div className="text-lg sm:text-[22px] font-bold tracking-wide uppercase">💳 Pix Parcelado</div>
+        {todas.length > 0 && (
+          <div className="mt-1 text-sm font-semibold text-white/90">
+            Já pago: {formatBRL(totalPago)} · Falta: {formatBRL(totalFalta)}
+          </div>
+        )}
+      </div>
+      <div className="divide-y divide-[#EEE]">
+        {items.map((it, idx) => {
+          const parcelas = it.parcelas || [];
+          const pago = valor(parcelas, true);
+          const total = parcelas.length ? pago + valor(parcelas, false) : Number(it.valorItem || 0);
+          const pct = total > 0 ? Math.round((pago / total) * 100) : 0;
+          return (
+            <div key={idx} className="p-4 sm:p-6 space-y-3">
+              <div className="flex items-center gap-3">
+                {it.image && <ProductImage src={it.image} className="w-14 h-14 rounded-xl border border-[#E8EBF4] shrink-0" emojiSize="text-base" />}
+                <div className="min-w-0 flex-1">
+                  <strong className="block uppercase leading-tight">{it.set}</strong>
+                  <span className="text-xs font-semibold text-[#5B5BD6] uppercase">
+                    {it.quantity > 1 ? `${it.quantity}x ` : ''}{it.item}{it.andamento ? ` · ${it.andamento}` : ''}
+                  </span>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="block text-xs text-slate-500">Total</span>
+                  <strong className="text-lg">{formatBRL(total)}</strong>
+                </div>
+              </div>
+
+              {parcelas.length > 0 ? (
+                <>
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold text-slate-600 mb-1">
+                      <span>Pago {formatBRL(pago)}</span>
+                      <span>Falta {formatBRL(total - pago)}</span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-[#EEF2FF] overflow-hidden">
+                      <div className="h-full bg-[#28A745] rounded-full" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                  <ul className="rounded-xl bg-[#F8F9FD] border border-[#E8EBF4] divide-y divide-[#E8EBF4] text-sm">
+                    {parcelas.map((p, i) => {
+                      const atrasada = !p.pago && p.vencimento && p.vencimento < hoje;
+                      return (
+                        <li key={i} className="flex items-center justify-between gap-2 px-3 py-2.5">
+                          <span className="min-w-0">
+                            <span className="block font-semibold text-slate-700">{parcelaLabel(p, i, parcelas.length)}</span>
+                            {p.vencimento && <span className="text-xs text-slate-500">vence {formatDay(p.vencimento)}</span>}
+                          </span>
+                          <span className="flex items-center gap-3 text-right shrink-0">
+                            <span className="font-semibold">{formatBRL(p.valor)}</span>
+                            <span className={`font-bold whitespace-nowrap ${p.pago ? 'text-[#28A745]' : atrasada ? 'text-[#D32F2F]' : 'text-[#C88A00]'}`}>
+                              {p.pago ? '🟢 Paga' : atrasada ? '🔴 Atrasada' : '🟡 A pagar'}
+                            </span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              ) : (
+                <p className="text-sm"><Status value={it.pgtoItem} due={it.vencimento} /></p>
+              )}
+              {it.observacoes && <p className="text-xs text-slate-600"><strong>Obs.:</strong> {it.observacoes}</p>}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
