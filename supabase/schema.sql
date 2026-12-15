@@ -382,7 +382,7 @@ begin
   ),
   cob as (
     select c.id_pedido as pedido, public.ceg_tipo(c.descricao) as tipo, public.ceg_num(c.valor_r) as valor,
-      c.status = 'Pago' as pago, public.ceg_dia(c.vencimento) as venc
+      c.status = 'Pago' as pago, public.ceg_dia(c.vencimento) as venc, coalesce(c.descricao, '') as descricao
     from cobrancas c
     where c.status <> 'Cancelada' and c.id_pedido in (select id from ped)
   ),
@@ -420,7 +420,11 @@ begin
       'taxaAlfandega', coalesce(to_json(v_alf), '""'::json),
       'pgtoAlfandega', coalesce(s_alf, ''),
       'andamento', andamento, 'observacoes', obs,
-      'vencimento', coalesce(venc, '')
+      'vencimento', coalesce(venc, ''),
+      'parcelas', coalesce((select json_agg(json_build_object(
+          'descricao', c.descricao, 'valor', c.valor, 'pago', c.pago, 'vencimento', c.venc)
+          order by (c.venc = ''), c.venc, c.descricao)
+        from cob c where c.pedido = linhas.id and c.tipo = 'item'), '[]'::json)
     ) order by criado, pos) from linhas),
     'totals', json_build_object(
       'owed', coalesce((select sum(valor) from cob where not pago), 0),
