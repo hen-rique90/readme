@@ -33,6 +33,13 @@ function Status({ value, due }) {
 const isPix = (it) =>
   /pix\s*parcel/i.test(it.ceg || '') || (it.parcelas || []).some((p) => /parcela\s*\d+\s*\/\s*\d+/i.test(p.descricao || ''));
 
+// Vencimento da parcela: a coluna própria ou, nas cobranças antigas, o "venc. 05/10/2026" da descrição
+const parcelaVenc = (p) => {
+  if (p.vencimento) return p.vencimento;
+  const m = /venc\.?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(p.descricao || '');
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+};
+
 // "Parcela 2/4 — venc. 10/01/2027" → "Parcela 2/4"; "1ª fase — valor pago" → "Valor pago"
 const parcelaLabel = (p, i, n) => {
   const m = /parcela\s*(\d+)\s*\/\s*(\d+)/i.exec(p.descricao || '');
@@ -271,7 +278,9 @@ function PixTab({ items }) {
       </div>
       <div className="divide-y divide-[#EEE]">
         {items.map((it, idx) => {
-          const parcelas = it.parcelas || [];
+          const parcelas = (it.parcelas || [])
+            .map((p) => ({ ...p, vencimento: parcelaVenc(p) }))
+            .sort((a, b) => (!a.vencimento !== !b.vencimento ? (a.vencimento ? -1 : 1) : a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : 0));
           const pago = valor(parcelas, true);
           const total = parcelas.length ? pago + valor(parcelas, false) : Number(it.valorItem || 0);
           const pct = total > 0 ? Math.round((pago / total) * 100) : 0;
