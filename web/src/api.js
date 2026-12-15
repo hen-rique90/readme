@@ -17,6 +17,8 @@ export class ApiError extends Error {
     this.needsCode = !!data.needsCode; // criar conta pede o código de um pedido
     this.conflict = !!data.conflict; // WhatsApp novo já é de outra compradora
     this.conflictNames = data.conflictNames || [];
+    this.trocarSenha = !!data.trocarSenha; // cliente entrou com o código e precisa criar a senha
+    this.semAcesso = !!data.semAcesso; // telefone ainda sem código de acesso
   }
 }
 
