@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Phone } from 'lucide-react';
-import { api } from '../api';
+import { ChevronDown, ChevronRight, LogOut, Phone } from 'lucide-react';
+import { api, IS_SUPABASE } from '../api';
 import { formatBRL, formatDay, formatPhone, todayKey, waLink } from '../utils';
 import { PhoneInput, PixBox, ProductImage, Spinner } from './common';
 
@@ -11,6 +11,17 @@ const readLast = () => {
 const saveLast = (v) => {
   try { localStorage.setItem(LAST_PHONE, v); } catch { /* ignore */ }
 };
+
+// Login da cliente (versão Supabase): o token fica salvo neste aparelho
+const TOKEN_KEY = 'ceg_cliente_token';
+const readToken = () => {
+  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+};
+const saveToken = (v) => {
+  try { if (v) localStorage.setItem(TOKEN_KEY, v); else localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+};
+const fieldClass = 'w-full px-4 py-4 text-[17px] rounded-xl border border-[#DADDE8] outline-none focus:border-[#5B5BD6] focus:ring-4 focus:ring-[#5B5BD6]/15';
+const mainButton = 'mt-4 w-full py-4 text-[17px] font-bold rounded-xl text-white bg-gradient-to-r from-[#5B5BD6] to-[#7676FF] hover:-translate-y-0.5 transition flex items-center justify-center gap-2';
 
 const money = (v) => (v === '' || v === null || v === undefined ? '' : formatBRL(v));
 
@@ -62,6 +73,91 @@ export default function PhoneLookup() {
   const [data, setData] = useState(null);
   const [closed, setClosed] = useState({});
   const [tab, setTab] = useState('todas');
+  const [password, setPassword] = useState('');
+  const [token, setToken] = useState(() => (IS_SUPABASE ? readToken() : ''));
+  const [mustCreate, setMustCreate] = useState(false);
+  const [newPass, setNewPass] = useState('');
+  const [newPass2, setNewPass2] = useState('');
+  const [semAcesso, setSemAcesso] = useState(false);
+  const [pub, setPub] = useState({});
+
+  const sairLocal = () => {
+    saveToken('');
+    setToken('');
+    setData(null);
+    setMustCreate(false);
+    setPassword('');
+  };
+
+  const carregar = async (tk) => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api('consultaCliente', { token: tk });
+      setData(res);
+      setClosed({});
+      setTab('todas');
+      setMustCreate(false);
+    } catch (err) {
+      setData(null);
+      if (err.trocarSenha) setMustCreate(true);
+      else if (err.sessionExpired) sairLocal();
+      else setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const entrar = async (e) => {
+    e.preventDefault();
+    if (phone.replace(/\D/g, '').length < 10) return setError('Digite seu telefone com DDD.');
+    if (!password) return setError('Digite sua senha ou o código que a loja te mandou.');
+    setLoading(true);
+    setError('');
+    setSemAcesso(false);
+    try {
+      const res = await api('clienteEntrar', { whatsapp: phone, password });
+      saveLast(phone);
+      saveToken(res.token);
+      setToken(res.token);
+      setPassword('');
+      if (res.trocarSenha) setMustCreate(true);
+      else await carregar(res.token);
+    } catch (err) {
+      setError(err.message);
+      setSemAcesso(!!err.semAcesso);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const criarSenha = async (e) => {
+    e.preventDefault();
+    if (newPass.length < 6) return setError('A senha precisa ter pelo menos 6 caracteres.');
+    if (newPass !== newPass2) return setError('As duas senhas não são iguais.');
+    setLoading(true);
+    setError('');
+    try {
+      await api('clienteDefinirSenha', { token, password: newPass });
+      setNewPass('');
+      setNewPass2('');
+      setMustCreate(false);
+      await carregar(token);
+    } catch (err) {
+      if (err.sessionExpired) {
+        sairLocal();
+        setError('O tempo para criar a senha acabou. Entre de novo com o código.');
+      } else setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const sair = async () => {
+    const tk = token;
+    sairLocal();
+    try { await api('clienteSair', { token: tk }); } catch { /* já saiu deste aparelho */ }
+  };
 
   const consultar = async (e) => {
     e?.preventDefault();
@@ -86,6 +182,11 @@ export default function PhoneLookup() {
   };
 
   useEffect(() => {
+    if (IS_SUPABASE) {
+      api('catalog').then((r) => setPub(r.config || {})).catch(() => {});
+      if (token) carregar(token);
+      return;
+    }
     if (readLast()) consultar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -111,6 +212,61 @@ export default function PhoneLookup() {
 
   return (
     <main className="max-w-[1250px] mx-auto px-3 sm:px-6 pt-6 space-y-6">
+      {IS_SUPABASE ? (
+        <div className="bg-white rounded-[18px] shadow-[0_8px_25px_rgba(0,0,0,.08)] p-6 sm:p-9">
+          <h1 className="text-center text-3xl sm:text-[38px] font-bold text-[#5B5BD6] mb-6 sm:mb-7 leading-tight">Cantinho da Army</h1>
+          {!token && (
+            <form onSubmit={entrar} className="space-y-3">
+              <PhoneInput value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Seu telefone com DDD" aria-label="Telefone" className={fieldClass} />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Sua senha (ou o código da loja)"
+                aria-label="Senha"
+                autoComplete="current-password"
+                className={fieldClass}
+              />
+              <button disabled={loading} className={mainButton}>
+                {loading && <Spinner className="w-5 h-5" />} Entrar
+              </button>
+              <p className="text-center text-sm text-slate-500 pt-1">
+                Primeiro acesso ou esqueceu a senha? Peça seu <strong>código de acesso</strong> para a loja.
+              </p>
+              {pub.adminWhatsapp && (
+                <a
+                  href={waLink(pub.adminWhatsapp, `Oii! 💜 Quero meu código de acesso do site do Cantinho da Army.${phone ? ` Meu telefone é ${phone}.` : ''}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 ${semAcesso ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`}
+                >
+                  <Phone className="w-4 h-4" /> Pedir código no WhatsApp
+                </a>
+              )}
+            </form>
+          )}
+          {token && mustCreate && (
+            <form onSubmit={criarSenha} className="space-y-3">
+              <p className="text-center font-bold text-slate-700">Bem-vinda! 💜 Crie sua senha</p>
+              <p className="text-center text-sm text-slate-500">Use pelo menos 6 caracteres. Nas próximas vezes você entra com o telefone e essa senha.</p>
+              <input type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)} placeholder="Nova senha" aria-label="Nova senha" autoComplete="new-password" className={fieldClass} />
+              <input type="password" value={newPass2} onChange={(e) => setNewPass2(e.target.value)} placeholder="Repita a senha" aria-label="Repita a senha" autoComplete="new-password" className={fieldClass} />
+              <button disabled={loading} className={mainButton}>
+                {loading && <Spinner className="w-5 h-5" />} Salvar senha e ver minhas compras
+              </button>
+            </form>
+          )}
+          {token && !mustCreate && (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm text-slate-500">{loading ? 'Carregando suas compras...' : 'Você está conectada neste aparelho.'}</span>
+              <button type="button" onClick={sair} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#DADDE8] text-sm font-bold text-[#5B5BD6] hover:bg-[#EEF2FF]">
+                <LogOut className="w-4 h-4" /> Sair
+              </button>
+            </div>
+          )}
+          {error && <p className="mt-4 p-3 rounded-xl bg-rose-50 text-rose-700 text-sm font-semibold">{error}</p>}
+        </div>
+      ) : (
       <form onSubmit={consultar} className="bg-white rounded-[18px] shadow-[0_8px_25px_rgba(0,0,0,.08)] p-6 sm:p-9">
         <h1 className="text-center text-3xl sm:text-[38px] font-bold text-[#5B5BD6] mb-6 sm:mb-7 leading-tight">
           Cantinho da Army
@@ -130,11 +286,14 @@ export default function PhoneLookup() {
         </button>
         {error && <p className="mt-4 p-3 rounded-xl bg-rose-50 text-rose-700 text-sm font-semibold">{error}</p>}
       </form>
+      )}
 
       {data && !data.buyer && (
         <div className="bg-white rounded-[18px] shadow-[0_8px_25px_rgba(0,0,0,.08)] p-7">
           <h3 className="font-bold text-lg">Nenhum pedido encontrado.</h3>
-          <p className="text-sm text-slate-500 mt-1">Confira o número. Se você comprou com outro telefone, consulte por ele.</p>
+          <p className="text-sm text-slate-500 mt-1">
+            {IS_SUPABASE ? 'Ainda não há compras neste telefone. Se você comprou com outro número, fale com a loja.' : 'Confira o número. Se você comprou com outro telefone, consulte por ele.'}
+          </p>
         </div>
       )}
 

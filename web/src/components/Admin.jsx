@@ -902,7 +902,9 @@ function BuyersTab({ data, run, call, reload, showToast, onShowOrders }) {
     `Oii ${b.name.split(' ')[0]}! 💜 Passando para lembrar dos pagamentos pendentes da CEG:\n\n` +
     b.pending.map((c) => `• ${c.order.orderId} — ${c.order.quantity}x ${c.order.productName}: ${c.description} (${formatBRL(c.amount)})${c.dueDate ? ` — até ${formatDay(c.dueDate)}${isOverdue(c) ? ' ⚠️ vencida' : ''}` : ''}`).join('\n') +
     `\n\n*Total: ${formatBRL(b.owed)}*\nChave Pix: ${data.config.pixKey}\n\n` +
-    (accounts[b.whatsapp]
+    (IS_SUPABASE
+      ? `Você acompanha tudo em ${window.location.origin} entrando com seu telefone e sua senha.`
+      : accounts[b.whatsapp]
       ? `Você acompanha tudo em "Meus Pedidos" entrando na sua conta no site.`
       : `Crie sua conta no site (botão "Entrar" → "Criar conta") com este WhatsApp e o código ${b.pending[0]?.order.orderId || ''} para acompanhar tudo em "Meus Pedidos".`);
 
@@ -919,8 +921,11 @@ function BuyersTab({ data, run, call, reload, showToast, onShowOrders }) {
     run('adminDeleteAccount', { whatsapp: b.whatsapp }, 'Conta excluída');
 
   const resetPassword = async (b) => {
-    if (!window.confirm(`Gerar uma senha temporária para ${b.name}? A senha atual dela deixa de funcionar.`)) return;
-    const res = await run('adminResetPassword', { whatsapp: b.whatsapp }, 'Senha temporária gerada');
+    const msg = IS_SUPABASE
+      ? `Gerar um código de acesso para ${b.name}? Se ela já tinha senha, a senha antiga deixa de funcionar.`
+      : `Gerar uma senha temporária para ${b.name}? A senha atual dela deixa de funcionar.`;
+    if (!window.confirm(msg)) return;
+    const res = await run('adminResetPassword', { whatsapp: b.whatsapp }, IS_SUPABASE ? 'Código de acesso gerado' : 'Senha temporária gerada');
     if (res) setTemp(res);
   };
 
@@ -957,11 +962,13 @@ function BuyersTab({ data, run, call, reload, showToast, onShowOrders }) {
         {temp && (
           <Modal onClose={() => setTemp(null)}>
             <div className="space-y-3 text-center">
-              <h3 className="text-lg font-extrabold text-slate-800 pr-8">Senha temporária de {temp.name}</h3>
+              <h3 className="text-lg font-extrabold text-slate-800 pr-8">{IS_SUPABASE ? 'Código de acesso' : 'Senha temporária'} de {temp.name || formatPhone(temp.whatsapp)}</h3>
               <p className="text-3xl font-black font-mono text-purple-900 tracking-wider">{temp.tempPassword}</p>
-              <p className="text-xs text-slate-500">Ela entra com essa senha e o site pede para criar uma nova na hora. Esta tela não mostra a senha de novo.</p>
+              <p className="text-xs text-slate-500">Ela entra com o telefone e {IS_SUPABASE ? 'esse código' : 'essa senha'}, e o site pede para criar uma senha nova na hora. Esta tela não mostra {IS_SUPABASE ? 'o código' : 'a senha'} de novo.</p>
               <a
-                href={waLink(temp.whatsapp, `Oii ${temp.name.split(' ')[0]}! 💜 Sua senha temporária da CEG é: ${temp.tempPassword}\nEntre no site com seu WhatsApp e essa senha — ele vai pedir para você criar uma senha nova.`)}
+                href={waLink(temp.whatsapp, IS_SUPABASE
+                  ? `Oii ${(temp.name || '').split(' ')[0]}! 💜 Seu código de acesso do Cantinho da Army é: ${temp.tempPassword}\nEntre em ${window.location.origin} com seu telefone e esse código. No primeiro acesso o site pede para você criar sua senha.`
+                  : `Oii ${temp.name.split(' ')[0]}! 💜 Sua senha temporária da CEG é: ${temp.tempPassword}\nEntre no site com seu WhatsApp e essa senha — ele vai pedir para você criar uma senha nova.`)}
                 target="_blank"
                 rel="noreferrer"
                 className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm flex items-center justify-center gap-2"
@@ -1003,9 +1010,9 @@ function BuyersTab({ data, run, call, reload, showToast, onShowOrders }) {
                   🗑️ Conta
                 </button>
               )}
-              {accounts[b.whatsapp] && (
+              {(IS_SUPABASE ? !!b.whatsapp : accounts[b.whatsapp]) && (
                 <button onClick={() => resetPassword(b)} className="btn-soft" title="Para quem esqueceu a senha">
-                  <KeyRound className="w-3.5 h-3.5" /> Senha temporária
+                  <KeyRound className="w-3.5 h-3.5" /> {IS_SUPABASE ? 'Código de acesso' : 'Senha temporária'}
                 </button>
               )}
               {b.owed > 0 && (
